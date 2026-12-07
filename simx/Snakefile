@@ -33,12 +33,18 @@ wildcard_constraints:
     long_read_dataset=r"(clr|ont|hifi)"
 
 localrules:
-    result_csv, concat_csvs, concat_genome_csvs, plot_ends, plot_genomes
+    result_csv, concat_csvs, concat_genome_csvs, plot_ends, plot_genomes, plot_mapq
 
 rule final:
     input:
         expand("plots/ends-{ends}-{plot}.pdf", ends=ENDS, plot=PLOTS),
         expand("plots/genome-{genome}-{plot}.pdf", genome=GENOMES, plot=PLOTS),
+        expand(
+            "plots/mapq/{dataset}-{genome}-{ends}.pdf",
+            dataset=[d for d in DATASETS if d not in LONG_READ_DATASETS],
+            genome=GENOMES,
+            ends=ENDS,
+        ),
         "result.csv"
 
 
@@ -396,6 +402,35 @@ rule lr_accuracy:
         "\n mv -v {output.txt}.tmp {output.txt}"
 
 
+# Mapped reads and incorrectly mapped reads per MAPQ value
+
+rule bam_mapq:
+    output:
+        tsv="runs/{program}/{short_read_dataset}-{genome}-{read_length}/{ends}.bam.mapq.tsv"
+    input:
+        truth="datasets/{short_read_dataset}/{genome}-{read_length}/truth.bam",
+        bam="runs/{program}/{short_read_dataset}-{genome}-{read_length}/{ends}.bam",
+    params:
+        only_r1=lambda w: " --only-r1" if w.ends == "se" else "",
+        extra=lambda w: " --multiple-primary --synthesize-unmapped" if w.program == "xmapper" else ""
+    shell:
+        "python -m saeval.mapq_curve{params.extra}{params.only_r1} --truth {input.truth} --predicted {input.bam} > {output.tsv}.tmp"
+        "\n mv -v {output.tsv}.tmp {output.tsv}"
+
+
+rule paf_mapq:
+    output:
+        tsv="runs/{program}/{short_read_dataset}-{genome}-{read_length}/{ends}.paf.mapq.tsv"
+    input:
+        truth="datasets/{short_read_dataset}/{genome}-{read_length}/truth.bam",
+        paf="runs/{program}/{short_read_dataset}-{genome}-{read_length}/{ends}.paf.gz"
+    params:
+        only_r1=lambda w: " --only-r1" if w.ends == "se" else ""
+    shell:
+        "python -m saeval.mapq_curve{params.only_r1} --truth {input.truth} --predicted {input.paf} > {output.tsv}.tmp"
+        "\n mv -v {output.tsv}.tmp {output.tsv}"
+
+
 rule count_reads_se:
     output:
         txt="datasets/{dataset}/{genome}-{read_length}/se.readcount.txt",
@@ -439,31 +474,41 @@ rule result_csv:
         mv {output.csv}.tmp {output.csv}
         """
 
-def csvs(wildcards):
-    files = []
+def runs(genome, ends, datasets=DATASETS):
+    """
+    List the (program, dataset, read_length, bampaf) combinations that are
+    evaluated for a genome and single-end/paired-end setting
+    """
+    result = []
     if "align" in MODES:
-        for prog, dataset, read_length in itertools.product(PROGRAMS, DATASETS, READ_LENGTHS):
-            if read_length >= LONG_READ_LENGTH and wildcards.ends == "pe":
+        for prog, dataset, read_length in itertools.product(PROGRAMS, datasets, READ_LENGTHS):
+            if read_length >= LONG_READ_LENGTH and ends == "pe":
                 continue
             if prog == "xmapper" and read_length >= LONG_READ_LENGTH:
                 continue
-            if prog == "xmapper" and wildcards.genome == "rye":
+            if prog == "xmapper" and genome == "rye":
                 # X-Mapper crashes on rye
                 continue
             if dataset in LONG_READ_DATASETS:
                 continue
-            files.append(f"csv/{prog}/{dataset}-{wildcards.genome}-{read_length}/{wildcards.ends}.bam.csv")
+            result.append((prog, dataset, read_length, "bam"))
     if "map" in MODES:
-        datasets_lengths = []
-        for prog, dataset, read_length in itertools.product(PROGRAMS, DATASETS, READ_LENGTHS):
+        for prog, dataset, read_length in itertools.product(PROGRAMS, datasets, READ_LENGTHS):
             if read_length < LONG_READ_LENGTH and dataset in LONG_READ_DATASETS:
                 continue
-            if wildcards.ends == "pe":
+            if ends == "pe":
                 if read_length >= LONG_READ_LENGTH or dataset in LONG_READ_DATASETS:
                     continue
             if prog not in {"bwamem", "xmapper"}:
-                files.append(f"csv/{prog}/{dataset}-{wildcards.genome}-{read_length}/{wildcards.ends}.paf.csv")
-    return files
+                result.append((prog, dataset, read_length, "paf"))
+    return result
+
+
+def csvs(wildcards):
+    return [
+        f"csv/{prog}/{dataset}-{wildcards.genome}-{read_length}/{wildcards.ends}.{bampaf}.csv"
+        for prog, dataset, read_length, bampaf in runs(wildcards.genome, wildcards.ends)
+    ]
 
 
 rule concat_csvs:
@@ -496,3 +541,22 @@ rule plot_genomes:
         config="config.yaml",
     shell:
         "python -m saeval.plots --genome -c {input.config} {input.csv} plots/"
+
+
+def mapq_tsvs(wildcards):
+    return [
+        f"runs/{prog}/{dataset}-{wildcards.genome}-{read_length}/{wildcards.ends}.{bampaf}.mapq.tsv"
+        for prog, dataset, read_length, bampaf in runs(wildcards.genome, wildcards.ends, [wildcards.dataset])
+    ]
+
+
+rule plot_mapq:
+    """Fraction of mapped reads vs. error rate at each MAPQ threshold (as in Fig. 2 of the minibwa paper)"""
+    output: "plots/mapq/{dataset}-{genome,([^/-]*)}-{ends,(se|pe)}.pdf"
+    input:
+        tsvs=mapq_tsvs,
+        config="config.yaml",
+    params:
+        title=lambda w: f"{w.dataset}, {w.genome}, {'single-end' if w.ends == 'se' else 'paired-end'}"
+    shell:
+        "python -m saeval.plot_mapq -c {input.config} --title '{params.title}' -o {output} {input.tsvs}"

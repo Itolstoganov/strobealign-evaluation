@@ -40,6 +40,13 @@ MEASUREMENT_TYPES =  [
 #    ("jaccuracy", "Jaccard accuracy (%)", False),
 ]
 
+# Measurements in the CSV written by saeval.mapq_metrics
+MAPQ_MEASUREMENT_TYPES = [
+    ("calibration_error", "MAPQ calibration error", False, False),
+    ("calibration_bias", "MAPQ calibration bias", False, True),
+    ("log_loss", "MAPQ log loss", False, True),
+]
+
 
 def plot(
     table,
@@ -233,9 +240,13 @@ def plot_ends(df, outfolder, palette, datasets, read_lengths, tools, modes, xlog
                     fig.savefig(outfolder / f"ends-{ends}-{y}.pdf")
 
 
-def plot_genomes(df, outfolder, palette, datasets, read_lengths, tools, modes, xlogscale, linewidth, solid, legend):
-    for genome, table in df.groupby("genome"):
-        for y, label, logscale, _ in MEASUREMENT_TYPES:
+def plot_genomes(df, outfolder, palette, datasets, read_lengths, tools, modes, xlogscale, linewidth, solid, legend, measurement_types=MEASUREMENT_TYPES, pdf=None):
+    """
+    If pdf is a PdfPages object, the plots of the measurements marked
+    "include in single PDF" are also added to it
+    """
+    for genome, table in df.groupby("genome", sort=False):
+        for y, label, logscale, in_pdf in measurement_types:
             title = f"{label} – {genome}"
             fig = plot(
                 table,
@@ -254,8 +265,11 @@ def plot_genomes(df, outfolder, palette, datasets, read_lengths, tools, modes, x
                 solid=solid,
                 legend=legend,
             )
+            if pdf is not None and in_pdf:
+                pdf.savefig(fig.figure, bbox_inches="tight")
             if outfolder is not None:
                 fig.savefig(outfolder / f"genome-{genome}-{y}.pdf")
+            plt.close(fig.figure)
 
 
 def main(args):
@@ -267,8 +281,13 @@ def main(args):
     palette, datasets, read_lengths, tools, modes = configure(args.config)
 
     table = pd.read_csv(args.csv)
-    table["time"] = table["time"] * 1E6 / table["read_count"]
     outfolder = Path(args.outfolder)
+    if args.mapq:
+        # summary.pdf: all genome plots of the measurements marked "include in single PDF"
+        with PdfPages(outfolder / "summary.pdf") as pdf:
+            plot_genomes(table, outfolder, palette, datasets, read_lengths, tools, modes, args.xlogscale, args.linewidth, args.solid, legend=args.legend, measurement_types=MAPQ_MEASUREMENT_TYPES, pdf=pdf)
+        return
+    table["time"] = table["time"] * 1E6 / table["read_count"]
     if args.genome:
         plot_genomes(table, outfolder, palette, datasets, read_lengths, tools, modes, args.xlogscale, args.linewidth, args.solid, legend=args.legend)
     else:
@@ -286,6 +305,7 @@ if __name__ == "__main__":
     parser.add_argument("--solid", action="store_true", help="Line style depends on mode only (otherwise it depends on tool if plotting only one of map/align")
     parser.add_argument("--legend", choices=("below", "right"), default="right")
     parser.add_argument("--genome", action="store_true", help="Create genome-specific plots (with both single-end and paired-end measurements)")
+    parser.add_argument("--mapq", action="store_true", help="Input is the CSV from saeval.mapq_metrics: create genome-specific MAPQ metric plots")
     parser.add_argument("csv", help="Results file")
     parser.add_argument("outfolder", help="output folder")
     args = parser.parse_args()

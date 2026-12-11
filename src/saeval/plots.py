@@ -170,9 +170,10 @@ def configure(config_path):
         "minimap2": "tab:blue",
         "bwamem": "tab:orange",
         "xmapper": "turquoise",
+        "minibwa": "tab:purple",
     }
 
-    available_colors = ["tab:green", "black", "tab:red", "tab:purple", "magenta", "gold", "tab:pink", "tab:brown", "tab:gray", "turquoise", "tab:olive"]
+    available_colors = ["tab:green", "black", "tab:red", "magenta", "gold", "tab:pink", "tab:brown", "tab:gray", "turquoise", "tab:olive"]
     read_lengths = [50, 75, 100, 150, 200, 300, 500]
     if config["read-lengths"] is not None:
         read_lengths = sorted(config["read-lengths"])
@@ -182,6 +183,7 @@ def configure(config_path):
         "minimap2": "minimap2",
         "bwamem": "BWA-MEM",
         "xmapper": "X-Mapper",
+        "minibwa": "minibwa",
     }
     programs = config["programs"] if config["programs"] is not None else []
     tools = {program: names[program] for program in programs}

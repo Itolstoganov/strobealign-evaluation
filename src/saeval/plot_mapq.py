@@ -18,7 +18,7 @@ from matplotlib.lines import Line2D
 
 from .plots import configure
 
-LABELED_MAPQS = (0, 5, 10, 20, 40)
+LABELED_MAPQS = (0, 5, 10, 20, 60)
 MODE_LINESTYLES = {"align": "-", "map": "--"}
 
 

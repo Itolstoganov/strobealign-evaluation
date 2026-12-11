@@ -212,6 +212,117 @@ rule minimap2_paf_paired_end:
         "\n mv -v {log}.tmp {log}"
 
 
+# Map reads with minibwa
+
+MINIBWA_COMMIT = config.get("minibwa-commit", "18bd00aaa868529c9dc5357a59d767d17d5da44a")
+MINIBWA = f"bin/minibwa/{MINIBWA_COMMIT}"
+
+
+rule compile_minibwa:
+    output: "bin/minibwa/{commit}"
+    threads: 8
+    shell:
+        "d=$(mktemp -d)"
+        "\n git clone -q https://github.com/lh3/minibwa.git $d"
+        "\n git -C $d checkout -q {wildcards.commit}"
+        "\n make -C $d -j {threads} > /dev/null"
+        "\n mkdir -p $(dirname {output})"
+        "\n cp $d/minibwa {output}"
+        "\n rm -rf $d"
+
+
+rule minibwa_index:
+    output:
+        "genomes/{genome}.fa.l2b",
+        "genomes/{genome}.fa.mbw",
+    input:
+        binary=MINIBWA,
+        fasta="genomes/{genome}.fa",
+    threads: 8
+    shell:
+        "{input.binary} index -t {threads} {input.fasta}"
+
+
+rule minibwa_single_end:
+    output:
+        bam=temp("runs/minibwa/{dataset}-{genome}-{read_length}/se.bam")
+    input:
+        binary=MINIBWA,
+        fasta="genomes/{genome}.fa",
+        index="genomes/{genome}.fa.mbw",
+        r1_fastq="datasets/{dataset}/{genome}-{read_length}/1.fastq.gz",
+    threads: 8
+    log:
+        "runs/minibwa/{dataset}-{genome}-{read_length}/se.bam.log"
+    shell:
+        "cat {input} > /dev/null; "
+        "/usr/bin/time -v {input.binary} map -t {threads} {input.fasta} {input.r1_fastq} 2> {log}.tmp"
+        " | grep -v '^@PG'"
+        " | samtools view --no-PG -o {output.bam}.tmp.bam -"
+        "\n mv -v {output.bam}.tmp.bam {output.bam}"
+        "\n mv -v {log}.tmp {log}"
+
+
+rule minibwa_paired_end:
+    output:
+        bam=temp("runs/minibwa/{dataset}-{genome}-{read_length}/pe.bam")
+    input:
+        binary=MINIBWA,
+        fasta="genomes/{genome}.fa",
+        index="genomes/{genome}.fa.mbw",
+        r1_fastq="datasets/{dataset}/{genome}-{read_length}/1.fastq.gz",
+        r2_fastq="datasets/{dataset}/{genome}-{read_length}/2.fastq.gz",
+    threads: 8
+    log:
+        "runs/minibwa/{dataset}-{genome}-{read_length}/pe.bam.log"
+    shell:
+        "cat {input} > /dev/null; "
+        "/usr/bin/time -v {input.binary} map -t {threads} {input.fasta} {input.r1_fastq} {input.r2_fastq} 2> {log}.tmp"
+        " | grep -v '^@PG'"
+        " | samtools view --no-PG -o {output.bam}.tmp.bam -"
+        "\n mv -v {output.bam}.tmp.bam {output.bam}"
+        "\n mv -v {log}.tmp {log}"
+
+
+rule minibwa_paf_single_end:
+    output:
+        paf=temp("runs/minibwa/{dataset}-{genome}-{read_length}/se.paf.gz")
+    input:
+        binary=MINIBWA,
+        fasta="genomes/{genome}.fa",
+        index="genomes/{genome}.fa.mbw",
+        r1_fastq="datasets/{dataset}/{genome}-{read_length}/1.fastq.gz",
+    threads: 8
+    log:
+        "runs/minibwa/{dataset}-{genome}-{read_length}/se.paf.log"
+    shell:
+        "cat {input} > /dev/null; "
+        "/usr/bin/time -v {input.binary} map -f -t {threads} {input.fasta} {input.r1_fastq} 2> {log}.tmp"
+        " | igzip > {output.paf}.tmp.gz"
+        "\n mv -v {output.paf}.tmp.gz {output.paf}"
+        "\n mv -v {log}.tmp {log}"
+
+
+rule minibwa_paf_paired_end:
+    output:
+        paf=temp("runs/minibwa/{dataset}-{genome}-{read_length}/pe.paf.gz")
+    input:
+        binary=MINIBWA,
+        fasta="genomes/{genome}.fa",
+        index="genomes/{genome}.fa.mbw",
+        r1_fastq="datasets/{dataset}/{genome}-{read_length}/1.fastq.gz",
+        r2_fastq="datasets/{dataset}/{genome}-{read_length}/2.fastq.gz",
+    threads: 8
+    log:
+        "runs/minibwa/{dataset}-{genome}-{read_length}/pe.paf.log"
+    shell:
+        "cat {input} > /dev/null; "
+        "/usr/bin/time -v {input.binary} map -f -t {threads} {input.fasta} {input.r1_fastq} {input.r2_fastq} 2> {log}.tmp"
+        " | igzip > {output.paf}.tmp.gz"
+        "\n mv -v {output.paf}.tmp.gz {output.paf}"
+        "\n mv -v {log}.tmp {log}"
+
+
 # Map reads with x-mapper
 
 rule xmapper_single_end:

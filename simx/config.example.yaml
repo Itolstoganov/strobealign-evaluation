@@ -42,6 +42,10 @@ programs:
  - bwamem
  - minimap2
  - xmapper
+ - minibwa
+
+# minibwa commit to build (default: 18bd00aa, 0.7-r421)
+# minibwa-commit: "18bd00aaa868529c9dc5357a59d767d17d5da44a"
 
 # Strobealign commits
 # For color names, see https://matplotlib.org/stable/gallery/color/named_colors.html

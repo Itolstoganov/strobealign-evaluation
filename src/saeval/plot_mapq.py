@@ -18,8 +18,16 @@ from matplotlib.lines import Line2D
 
 from .plots import configure
 
-LABELED_MAPQS = (0, 5, 10, 20, 60)
+# Highest threshold drawn. Above it, single MAPQ values have too few reads for
+# their error rate to be measured, so the curve ends at "MAPQ >= MAX_THRESHOLD"
+# (the same pooling as in saeval.mapq_metrics).
+MAX_THRESHOLD = 40
+LABELED_MAPQS = (0, 5, 10, 20, MAX_THRESHOLD)
 MODE_LINESTYLES = {"align": "-", "map": "--"}
+# With n reads and no errors, the 95% upper bound on the error rate is ~3/n
+# ("rule of three"). That is the resolution limit of n reads: error rates
+# below it (including 0) are drawn at 3/n and marked as upper limits.
+RULE_OF_THREE = 3.0
 
 
 def read_tsv(path: Path):
@@ -51,11 +59,11 @@ def parse_path(path: Path):
 
 def threshold_curve(total: int, counts: dict):
     """
-    Return a list of (threshold, fraction mapped, error rate) for all MAPQ
-    thresholds that occur in the data plus the labeled ones, from the highest
-    threshold to the lowest
+    Return a list of (threshold, fraction mapped, error rate, mapped reads) for
+    all MAPQ thresholds up to MAX_THRESHOLD that occur in the data plus the
+    labeled ones, from the highest threshold to the lowest
     """
-    thresholds = sorted(set(counts) | set(LABELED_MAPQS), reverse=True)
+    thresholds = sorted({t for t in counts if t <= MAX_THRESHOLD} | set(LABELED_MAPQS), reverse=True)
     mapqs = sorted(counts, reverse=True)
     points = []
     mapped = wrong = 0
@@ -67,8 +75,17 @@ def threshold_curve(total: int, counts: dict):
             wrong += w
             i += 1
         if mapped > 0 and total > 0:
-            points.append((t, mapped / total, wrong / mapped))
+            points.append((t, mapped / total, wrong / mapped, mapped))
     return points
+
+
+def resolution_limit(mapped: int) -> float:
+    return min(1.0, RULE_OF_THREE / mapped)
+
+
+def plotted_error(error: float, mapped: int) -> float:
+    """Error rate to draw: the observed one, but not below the resolution limit 3/n"""
+    return max(error, resolution_limit(mapped))
 
 
 def main():
@@ -101,26 +118,22 @@ def main():
             curves[read_length],
             key=lambda c: (tool_order.index(c[0]) if c[0] in tool_order else len(tool_order), c[1]),
         )
-        nonzero = [e for _, _, points in panel for _, _, e in points if e > 0]
-        # Error rate 0 cannot be shown on a log scale: draw it at a floor value
-        floor = 10 ** (math.floor(math.log10(min(nonzero))) - 1) if nonzero else 1e-6
         for program, mode, points in panel:
             if not points:
                 continue
             color = palette.get(program, "gray")
-            xs = [max(e, floor) for _, _, e in points]
-            ys = [f for _, f, _ in points]
+            xs = [plotted_error(e, m) for _, _, e, m in points]
+            ys = [f for _, f, _, _ in points]
             ax.plot(xs, ys, linestyle=MODE_LINESTYLES[mode], color=color, linewidth=1.5, alpha=0.8)
-            for t, f, e in points:
+            for t, f, e, m in points:
                 if t in LABELED_MAPQS:
-                    x = max(e, floor)
-                    ax.plot([x], [f], marker="o", markersize=3.5, color=color, linestyle="none")
+                    x = plotted_error(e, m)
+                    marker = "o" if e > resolution_limit(m) else "<"
+                    ax.plot([x], [f], marker=marker, markersize=4, color=color, linestyle="none")
                     ax.annotate(
                         str(t), (x, f), xytext=(3, 3), textcoords="offset points", fontsize=7, color=color
                     )
-        ax.axvline(floor, color="gray", linestyle=":", linewidth=0.8)
         ax.set_xscale("log")
-        ax.set_xlim(left=floor / 2)
         ax.set_title(f"read length {read_length}")
         ax.grid(True, which="major", alpha=0.3)
         ax.set_xlabel("Error rate of mapped reads")
@@ -135,9 +148,16 @@ def main():
     modes = sorted({m for _, m in present})
     if len(modes) > 1:
         handles += [Line2D([], [], color="black", linestyle=MODE_LINESTYLES[m], label=m) for m in modes]
+    handles += [
+        Line2D([], [], color="black", marker="o", markersize=4, linestyle="none", label="observed error rate"),
+        Line2D(
+            [], [], color="black", marker="<", markersize=4, linestyle="none",
+            label="error rate <= 3 / n_reads",
+        ),
+    ]
     fig.legend(handles=handles, loc="center left", bbox_to_anchor=(1.0, 0.5), frameon=False)
     fig.suptitle(
-        f"{args.title}\nLabels: MAPQ threshold; dotted line: zero errors".strip()
+        f"{args.title}\nLabels: MAPQ threshold".strip()
     )
     fig.tight_layout()
     fig.savefig(args.output, bbox_inches="tight")

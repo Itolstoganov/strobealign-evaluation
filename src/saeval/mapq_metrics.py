@@ -7,14 +7,19 @@ and writes a CSV with one row per TSV and these metrics, computed over
 mapped reads (MAPQ 255, "not available", is excluded):
 
 calibration_error
-    Read-weighted mean of the distance between the claimed MAPQ,
-    min(q, CAP), and the observed MAPQ, for each MAPQ value q with m mapped
-    and w wrong reads. The observed MAPQ is not a point but the interval
-    -10 log10 of a 95% Wilson confidence interval for w/m (capped at CAP),
-    and the distance is 0 if the claim lies inside it. This way, a MAPQ
-    value with few reads, or with zero wrong reads in a small dataset,
-    is not penalized for what the data cannot resolve (with m reads and no
-    errors, the observed MAPQ can at best be shown to be ~10 log10(m/3.8)).
+    Read-weighted mean of the distance between the claimed and the observed
+    MAPQ, computed per bin. Each MAPQ value below POOL_FROM is its own bin
+    (claimed MAPQ = min(q, CAP)). All MAPQ values >= POOL_FROM form one bin,
+    because no single value up there has enough reads to be checked: with m
+    reads and no errors, the observed MAPQ can at best be shown to be
+    ~10 log10(m/3), so confirming MAPQ 40 needs ~30,000 reads in that value
+    alone. The pooled bin's claimed MAPQ is -10 log10 of its expected error
+    rate, the mean of 10^(-min(q, CAP)/10) over its reads.
+    The observed MAPQ is not a point but the interval -10 log10 of a 95%
+    Wilson confidence interval for wrong/mapped in the bin (capped at CAP),
+    and the distance is 0 if the claim lies inside it. This way, a bin
+    with few reads, or with zero wrong reads in a small dataset, is not
+    penalized for what the data cannot resolve.
     Read as "on average, a read's MAPQ is off by at least this much".
 
 calibration_bias
@@ -34,9 +39,10 @@ import math
 import sys
 from pathlib import Path
 
-from .plot_mapq import read_tsv
+from .plot_mapq import MAX_THRESHOLD, read_tsv
 
 CAP = 60
+POOL_FROM = MAX_THRESHOLD  # MAPQ values >= this form a single calibration bin
 P_MIN = 1e-6
 P_MAX = 0.5
 MAPQ_UNAVAILABLE = 255
@@ -88,12 +94,11 @@ def phred(p: float) -> float:
     return CAP if p <= 0 else min(CAP, -10 * math.log10(p))
 
 
-def calibration_difference(mapq: int, mapped: int, wrong: int) -> float:
+def calibration_difference(claimed: float, mapped: int, wrong: int) -> float:
     """
     Claimed minus observed MAPQ, or 0 if the claim is within the confidence
     interval of the observed MAPQ
     """
-    claimed = min(mapq, CAP)
     low_p, high_p = wilson_interval(mapped, wrong)
     observed_low, observed_high = phred(high_p), phred(low_p)
     if claimed > observed_high:
@@ -103,18 +108,45 @@ def calibration_difference(mapq: int, mapped: int, wrong: int) -> float:
     return 0.0
 
 
+def error_probability(mapq: int) -> float:
+    return 10 ** (-min(mapq, CAP) / 10)
+
+
+def calibration_bins(counts: dict[int, tuple[int, int]]) -> list[tuple[float, int, int]]:
+    """
+    Return (claimed MAPQ, mapped, wrong) per calibration bin: one bin per MAPQ
+    value below POOL_FROM and one pooled bin for all values >= POOL_FROM
+    """
+    bins = []
+    pool_mapped = pool_wrong = 0
+    pool_expected = 0.0
+    for mapq, (mapped, wrong) in sorted(counts.items()):
+        if mapq == MAPQ_UNAVAILABLE or mapped == 0:
+            continue
+        if mapq < POOL_FROM:
+            bins.append((float(min(mapq, CAP)), mapped, wrong))
+        else:
+            pool_mapped += mapped
+            pool_wrong += wrong
+            pool_expected += mapped * error_probability(mapq)
+    if pool_mapped > 0:
+        bins.append((phred(pool_expected / pool_mapped), pool_mapped, pool_wrong))
+    return bins
+
+
 def metrics(counts: dict[int, tuple[int, int]]) -> dict:
     """counts maps a MAPQ value to (mapped, wrong)"""
     total_mapped = total_wrong = 0
     abs_sum = signed_sum = loss_sum = 0.0
+    for claimed, mapped, wrong in calibration_bins(counts):
+        total_mapped += mapped
+        total_wrong += wrong
+        diff = calibration_difference(claimed, mapped, wrong)
+        abs_sum += mapped * abs(diff)
+        signed_sum += mapped * diff
     for mapq, (mapped, wrong) in counts.items():
         if mapq == MAPQ_UNAVAILABLE or mapped == 0:
             continue
-        total_mapped += mapped
-        total_wrong += wrong
-        diff = calibration_difference(mapq, mapped, wrong)
-        abs_sum += mapped * abs(diff)
-        signed_sum += mapped * diff
         p = min(P_MAX, max(P_MIN, 10 ** (-mapq / 10)))
         loss_sum -= wrong * math.log(p) + (mapped - wrong) * math.log(1 - p)
     if total_mapped == 0:

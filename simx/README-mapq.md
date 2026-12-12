@@ -21,8 +21,11 @@ account.
 | github.com/Itolstoganov/strobealign-evaluation | `mapq-eval` | MAPQ curves, metrics, tables and plots in `simx/` |
 | github.com/ksahlin/strobealign | `bwa-mapq` (`59dccbb`) | `--mapq-model bwa`: minibwa-style single-end MAPQ with repeat scale and chain competitor; hidden `--no-perfect-stop` |
 
-`config.yaml` in this folder compares strobealign `main` (`f050427`),
-strobealign `--mapq-model=bwa` (`59dccbb`), BWA-MEM and minibwa. Snakemake
+`config-mapq-full.yaml` in this folder compares strobealign `main`
+(`f050427`), strobealign `--mapq-model=bwa` (`59dccbb`), BWA-MEM and minibwa
+on all seven genomes. Copy it to `config.yaml` before running: the workflow
+reads `config.yaml`, and the plot rules take tool names and colours from it
+(`--configfile` alone is not enough). Snakemake
 builds strobealign from the commit (`compile_strobealign`, default
 repository ksahlin/strobealign) into `bin/strobealign/<commit>`.
 

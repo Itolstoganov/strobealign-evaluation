@@ -34,8 +34,10 @@ set-resources:
   ccs:
     mem_mb: 32000
 
+  # mem_mb of the read mappers and index builders (bwa, minibwa,
+  # strobealign) is set in simx/Snakefile, scaled with the reference size.
+  # Entries here would override it.
   bwa_index:
-    mem_mb: 8000
     runtime: 360
 
   compile_strobealign:
@@ -48,12 +50,6 @@ set-resources:
   paf_accuracy:
     mem_mb: 2000
     runtime: 30
-
-  bwa_mem_paired_end:
-    mem_mb: 32000
-
-  bwa_mem_single_end:
-    mem_mb: 32000
 
   minimap2_index:
     mem_mb: 32000
@@ -81,19 +77,9 @@ set-resources:
     mem_mb: 32000
     runtime: 120
 
-  strobealign_paf_paired_end:
-    mem_mb: 38000
-
-  strobealign_paf_single_end:
-    mem_mb: 38000
-
-  strobealign_paired_end:
-    mem_mb: 38000
-
-  strobealign_single_end:
-    mem_mb: 38000
-
 rerun-triggers: mtime
+# Rerun a failed job once; size-based mem_mb doubles on the second attempt
+retries: 1
 jobs: 1000
 cores: 8
 printshellcmds: true

@@ -27,6 +27,37 @@ MAPQ_PLOTS = ("calibration_error", "calibration_bias", "log_loss")
 LONG_READ_LENGTH = 1000
 LONG_READ_DATASETS = ["ont", "clr", "hifi"]
 
+# Memory requests (mem_mb) for the cluster, scaled with the reference size.
+# Bytes per reference base pair from peak RSS of earlier runs (fruitfly and
+# CHM13, 8 threads, 2026-12): strobealign 4.2 (reads <= 300 bp) and 3.0
+# (longer reads), BWA-MEM 3.0, minibwa 3.6 (+ ~2 GB for reads >= 5 kbp),
+# minibwa index 12.2, bwa index 1.5. The FASTA file size stands in for the
+# reference length. Each retry (attempt) asks for proportionally more.
+import os
+
+MEM_SAFETY = 1.25
+
+
+def reference_mb(input):
+    return os.path.getsize(input[0] if "fasta" not in input.keys() else input.fasta) / 1e6
+
+
+def mem_mb_for(bytes_per_bp, base_mb):
+    def mem_mb(wildcards, input, attempt):
+        return int((base_mb + bytes_per_bp * reference_mb(input)) * MEM_SAFETY * attempt)
+    return mem_mb
+
+
+def strobealign_mem_mb(wildcards, input, attempt):
+    bytes_per_bp = 4.3 if int(wildcards.read_length) <= 300 else 3.1
+    return int((600 + bytes_per_bp * reference_mb(input)) * MEM_SAFETY * attempt)
+
+
+def minibwa_mem_mb(wildcards, input, attempt):
+    base_mb = 1500 if int(wildcards.read_length) < 5000 else 3000
+    return int((base_mb + 3.6 * reference_mb(input)) * MEM_SAFETY * attempt)
+
+
 import itertools
 
 wildcard_constraints:
@@ -63,6 +94,8 @@ rule bwa_index:
         "{genome}.fa.pac",
         "{genome}.fa.sa"
     input: "{genome}.fa"
+    resources:
+        mem_mb=mem_mb_for(1.8, 500),
     shell:
         "bwa index {input}"
 
@@ -77,6 +110,8 @@ rule bwa_mem_single_end:
     threads: 8
     log:
         "runs/bwamem/{dataset}-{genome}-{read_length}/se.bam.log"
+    resources:
+        mem_mb=mem_mb_for(3.0, 1000),
     shell:
         "cat {input} > /dev/null; "
         "/usr/bin/time -v bwa mem -t {threads} {input.fasta} {input.r1_fastq} 2> {log}.tmp"
@@ -96,6 +131,8 @@ rule bwa_mem_paired_end:
     threads: 8
     log:
         "runs/bwamem/{dataset}-{genome}-{read_length}/pe.bam.log"
+    resources:
+        mem_mb=mem_mb_for(3.0, 1000),
     shell:
         "cat {input} > /dev/null; "
         "/usr/bin/time -v bwa mem -t {threads} {input.fasta} {input.r1_fastq} {input.r2_fastq} 2> {log}.tmp"
@@ -239,6 +276,8 @@ rule minibwa_index:
         binary=MINIBWA,
         fasta="genomes/{genome}.fa",
     threads: 8
+    resources:
+        mem_mb=mem_mb_for(12.5, 500),
     shell:
         "{input.binary} index -t {threads} {input.fasta}"
 
@@ -254,6 +293,8 @@ rule minibwa_single_end:
     threads: 8
     log:
         "runs/minibwa/{dataset}-{genome}-{read_length}/se.bam.log"
+    resources:
+        mem_mb=minibwa_mem_mb,
     shell:
         "cat {input} > /dev/null; "
         "/usr/bin/time -v {input.binary} map -t {threads} {input.fasta} {input.r1_fastq} 2> {log}.tmp"
@@ -275,6 +316,8 @@ rule minibwa_paired_end:
     threads: 8
     log:
         "runs/minibwa/{dataset}-{genome}-{read_length}/pe.bam.log"
+    resources:
+        mem_mb=minibwa_mem_mb,
     shell:
         "cat {input} > /dev/null; "
         "/usr/bin/time -v {input.binary} map -t {threads} {input.fasta} {input.r1_fastq} {input.r2_fastq} 2> {log}.tmp"
@@ -295,6 +338,8 @@ rule minibwa_paf_single_end:
     threads: 8
     log:
         "runs/minibwa/{dataset}-{genome}-{read_length}/se.paf.log"
+    resources:
+        mem_mb=minibwa_mem_mb,
     shell:
         "cat {input} > /dev/null; "
         "/usr/bin/time -v {input.binary} map -f -t {threads} {input.fasta} {input.r1_fastq} 2> {log}.tmp"
@@ -315,6 +360,8 @@ rule minibwa_paf_paired_end:
     threads: 8
     log:
         "runs/minibwa/{dataset}-{genome}-{read_length}/pe.paf.log"
+    resources:
+        mem_mb=minibwa_mem_mb,
     shell:
         "cat {input} > /dev/null; "
         "/usr/bin/time -v {input.binary} map -f -t {threads} {input.fasta} {input.r1_fastq} {input.r2_fastq} 2> {log}.tmp"
@@ -405,6 +452,8 @@ rule strobealign_paired_end:
     threads: 8
     log:
         "runs/strobealign-{program}/{dataset}-{genome}-{read_length}/pe.bam.log"
+    resources:
+        mem_mb=strobealign_mem_mb,
     shell:
         "cat {input} > /dev/null; "
         "/usr/bin/time -v {input.binary}{params.extra_args} -v -t {threads} {input.fasta} {input.r1_fastq} {input.r2_fastq} 2> {log}.tmp"
@@ -426,6 +475,8 @@ rule strobealign_single_end:
     threads: 8
     log:
         "runs/strobealign-{program}/{dataset}-{genome}-{read_length}/se.bam.log"
+    resources:
+        mem_mb=strobealign_mem_mb,
     shell:
         "cat {input} > /dev/null; "
         "/usr/bin/time -v {input.binary}{params.extra_args} -v -t {threads} {input.fasta} {input.r1_fastq} 2> {log}.tmp"
@@ -448,6 +499,8 @@ rule strobealign_paf_paired_end:
     threads: 8
     log:
         "runs/strobealign-{program}/{dataset}-{genome}-{read_length}/pe.paf.log"
+    resources:
+        mem_mb=strobealign_mem_mb,
     shell:
         "cat {input} > /dev/null; "
         "/usr/bin/time -v {input.binary}{params.extra_args} -v -x -t {threads} {input.fasta} {input.r1_fastq} {input.r2_fastq} 2> {log}.tmp | igzip > {output.paf}.tmp.gz"
@@ -467,6 +520,8 @@ rule strobealign_paf_single_end:
     threads: 8
     log:
         "runs/strobealign-{program}/{dataset}-{genome}-{read_length}/se.paf.log"
+    resources:
+        mem_mb=strobealign_mem_mb,
     shell:
         "cat {input} > /dev/null; "
         "/usr/bin/time -v {input.binary}{params.extra_args} -v -x -t {threads} {input.fasta} {input.r1_fastq} 2> {log}.tmp | igzip > {output.paf}.tmp.gz"

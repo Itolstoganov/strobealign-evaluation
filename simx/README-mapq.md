@@ -55,6 +55,14 @@ MAPQ outputs:
 - `mapq_result.csv`: calibration error, calibration bias and log loss per run
   (`saeval.mapq_metrics`). MAPQ values >= 40 are pooled into one calibration
   bin, because single values up there have too few reads to be checked.
+  `accuracy_mapq{t}` / `kept_mapq{t}` (t = 0, 5, 20): accuracy among mapped
+  reads with MAPQ >= t, and the percentage of reads kept. 20 is the default
+  of GATK HaplotypeCaller, Mutect2 and Strelka2, 5 of DeepVariant.
+- `tables/mapq_summary.md` / `.csv`: one row per tool with mean calibration
+  error, bias, log loss, runtime vs. strobealign main and accuracy vs. main at
+  MAPQ >= 0, 5, 20 (`saeval.mapq_summary`; the reference is the first
+  strobealign version in `config.yaml`). Also the first page of
+  `plots/mapq/summary.pdf`.
 - `tables/mapq.md`: per genome and tool, dataset x read length, plus a summary
 - `plots/mapq/<dataset>-<genome>-se.pdf`: fraction of mapped reads against
   error rate at each MAPQ threshold (like Fig. 2 of the minibwa paper); the

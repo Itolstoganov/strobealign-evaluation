@@ -32,6 +32,14 @@ log_loss
     [P_MIN, P_MAX]. Lower is better. Unlike calibration, this also
     rewards separating correct from wrong reads, and it includes the
     tool's mapping accuracy.
+
+accuracy_mapq{t}, kept_mapq{t} for t in ACCURACY_THRESHOLDS
+    What a downstream tool sees when it skips reads with MAPQ < t (most
+    variant callers use t = 20, e.g. GATK HaplotypeCaller, Mutect2 and
+    Strelka2; DeepVariant uses 5): accuracy_mapq{t} is the percentage of
+    correctly placed reads among mapped reads with MAPQ >= t, and
+    kept_mapq{t} the percentage of all reads that have MAPQ >= t. For
+    t = 0, these are accuracy among mapped reads and the mapped percentage.
 """
 import argparse
 import csv
@@ -46,6 +54,7 @@ POOL_FROM = MAX_THRESHOLD  # MAPQ values >= this form a single calibration bin
 P_MIN = 1e-6
 P_MAX = 0.5
 MAPQ_UNAVAILABLE = 255
+ACCURACY_THRESHOLDS = (0, 5, 20)
 
 FIELDS = [
     "tool",
@@ -60,7 +69,7 @@ FIELDS = [
     "calibration_error",
     "calibration_bias",
     "log_loss",
-]
+] + [f"{name}_mapq{t}" for t in ACCURACY_THRESHOLDS for name in ("accuracy", "kept")]
 
 
 def parse_path(path: Path) -> dict:
@@ -161,6 +170,20 @@ def metrics(counts: dict[int, tuple[int, int]]) -> dict:
     }
 
 
+def threshold_accuracy(total: int, counts: dict[int, tuple[int, int]]) -> dict:
+    """accuracy_mapq{t} and kept_mapq{t} (in %) for each threshold t"""
+    result = {}
+    for t in ACCURACY_THRESHOLDS:
+        mapped = wrong = 0
+        for mapq, (m, w) in counts.items():
+            if mapq != MAPQ_UNAVAILABLE and mapq >= t:
+                mapped += m
+                wrong += w
+        result[f"accuracy_mapq{t}"] = 100 * (mapped - wrong) / mapped if mapped else float("nan")
+        result[f"kept_mapq{t}"] = 100 * mapped / total if total else float("nan")
+    return result
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("tsvs", nargs="+", type=Path)
@@ -173,7 +196,8 @@ def main():
         row = parse_path(path)
         row["read_count"] = total
         row.update(metrics(counts))
-        for key in ("calibration_error", "calibration_bias", "log_loss"):
+        row.update(threshold_accuracy(total, counts))
+        for key in FIELDS[FIELDS.index("calibration_error"):]:
             row[key] = f"{row[key]:.4f}"
         writer.writerow(row)
 

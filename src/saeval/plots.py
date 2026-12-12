@@ -274,6 +274,33 @@ def plot_genomes(df, outfolder, palette, datasets, read_lengths, tools, modes, x
             plt.close(fig.figure)
 
 
+def plot_summary_table(summary_csv, config_path, tools, pdf):
+    """Add a page with the MAPQ summary table (from saeval.mapq_summary) to pdf"""
+    from .mapq_summary import NOTES, display_table, reference_tool
+
+    table = pd.read_csv(summary_csv, index_col=["tool", "mode"])
+    shown = display_table(table, tools)
+    fig, ax = plt.subplots(figsize=(22, 1.6 + 0.55 * len(shown)))
+    ax.axis("off")
+    columns = [c.replace(", ", ",\n") for c in shown.columns]
+    cells = ax.table(cellText=shown.values, colLabels=columns, loc="center", cellLoc="center")
+    cells.auto_set_font_size(False)
+    cells.set_fontsize(12)
+    cells.auto_set_column_width(col=list(range(len(columns))))
+    cells.scale(1, 2.2)
+    for (row, col), cell in cells.get_celld().items():
+        if row == 0:
+            cell.set_text_props(weight="bold")
+        elif col == 0:
+            cell.set_text_props(ha="left")
+            cell.PAD = 0.02
+    ax.set_title("MAPQ summary", fontsize=16, weight="bold")
+    reference = reference_tool(config_path)
+    fig.text(0.01, 0.01, NOTES.format(reference=tools.get(reference, reference)), fontsize=10, wrap=True)
+    pdf.savefig(fig, bbox_inches="tight")
+    plt.close(fig)
+
+
 def main(args):
     # Global plot settings
     #matplotlib.rcParams.update({"font.size": 18})
@@ -285,8 +312,11 @@ def main(args):
     table = pd.read_csv(args.csv)
     outfolder = Path(args.outfolder)
     if args.mapq:
-        # summary.pdf: all genome plots of the measurements marked "include in single PDF"
+        # summary.pdf: the summary table (if given), then all genome plots of
+        # the measurements marked "include in single PDF"
         with PdfPages(outfolder / "summary.pdf") as pdf:
+            if args.mapq_summary:
+                plot_summary_table(args.mapq_summary, args.config, tools, pdf)
             plot_genomes(table, outfolder, palette, datasets, read_lengths, tools, modes, args.xlogscale, args.linewidth, args.solid, legend=args.legend, measurement_types=MAPQ_MEASUREMENT_TYPES, pdf=pdf)
         return
     table["time"] = table["time"] * 1E6 / table["read_count"]
@@ -308,6 +338,7 @@ if __name__ == "__main__":
     parser.add_argument("--legend", choices=("below", "right"), default="right")
     parser.add_argument("--genome", action="store_true", help="Create genome-specific plots (with both single-end and paired-end measurements)")
     parser.add_argument("--mapq", action="store_true", help="Input is the CSV from saeval.mapq_metrics: create genome-specific MAPQ metric plots")
+    parser.add_argument("--mapq-summary", help="With --mapq: summary CSV from saeval.mapq_summary, added as the first page of summary.pdf")
     parser.add_argument("csv", help="Results file")
     parser.add_argument("outfolder", help="output folder")
     args = parser.parse_args()
